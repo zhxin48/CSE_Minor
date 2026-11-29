@@ -1,4 +1,7 @@
+# Resolve package versions locally from Project.toml.
+Manifest.toml
 ﻿Bottom-Up/.ipynb_checkpoints
 plots
 data/my_box.msh
 data/u.txt
+Bottom-Up/.ipynb_checkpoints
