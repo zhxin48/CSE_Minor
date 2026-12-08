@@ -1,0 +1,56 @@
+Agenda Minor Project meeting
+Datum:7/12/26
+Aanwezig: Jordan, Maartje, Isanne, Helen
+
+1. Updates/Progress
+  Jordan and Helen discuss code for the outer and inner integral 
+  Systematisch methode maken om dit soort problemen op te lossen, met verschillende kernels. Dion zou gaan kijken naar properties en wiskundige oplossingen, kan maartje ook aan meehelpen. 
+  Helen kijken bij de weak method hoebkun je reducen tot snellere code. Jordans code kan elke kernel en elke sourcefunction. Jordan code kan dus de numerieke oplossing vinden die we kunnen verglijken met een 
+  analystische oplossing. 
+  Sam: zn ding aan het doen. 
+  Maartje: een clear goal vinden en dat doen
+  Isanne: Vindt het allemaal vaag, Domenico zei doe Jordans code naschrijven maar dat toch ook niet. Misschien interface maken, wil graag ook fundamenteel begrijpen. Wil graag bijdragen maar heeft het idee dat 
+  dat nog niet helemaal lukt. Wil begripen en iets bijdragen. 
+2. Agendapunten:
+    a.
+    b. 
+    c. 
+
+3. Meeting Domenico
+    Everyone is errr
+    Discuss organization project: Grade, two seperate grades. For final grade do individual grading. 
+    Isanne: Good to be asked to explain what is now in the report. Not second part or sams stuff. LEave out in bottum up the part by Dion (where divergence magnetization is source term for the equation, because it doesnt make
+    sense for the project). and leave out the intefral termLook at the 1D poisson equation, FEM discretizatition and solving of the linear system, no other things in the project for right now. What way will it be tested: like you explain to a 
+    felloe student what yiuo have done and what is there, going from continious, reference solution, naar numerical solution and does is match with the anayltical solution. Write an email in which you explain 
+    how you understand it now, email received somewhere this week. 
+    Maartje: Take ownership of the 1D problem formulation, leave out sams work. Problem formulation, reference solution, same as isanne but do include integral term. Send email as well. 
+
+    Content:
+    - Analytical solution not yet discussed but dion did look into it. With taylor expansion you can differniate agian and again, no dirext solution, bnut in FEM we have solution. Discuss wednesday, Jordan does 
+    have a numerical solution ready. Show domenico the interface and code: makes sense. How does that compare to doing it analytiacally, because its brute. Helen has the analytical for the kernel, compare the 
+    approaxches and can write code for the anatical FEM reduced version and comapre the two. Hopefully it matches. 
+    What does Domenico mean function M in the source function: 84 in the part A report. div H = -div M, but H is the sourc function. In final report skip over 3.1.1 and start where you introduce equation 92. Immiedaly
+    drop the equation for M. Dont understand how you go grom maxwell to the problem statement. Helen is explaining it.  Came to the conclusion that the equation isnt used explicitly, M should always be on the 
+    lefthand side, state 'M is unknown'. Domeinco: skip over maxwells equation and drop in the equation for M as well. Biggest thing is that M shoulf be clear to be unknown. 
+    Trim it down to the essentials, Helen suggest rewriting it so Dion and helen can discuss if its is trimmed down but still understandable. 
+
+    - The plotting and solving of the inputs. Iplemented dor 3D scalar but not yet vector. 
+    - Adding the sparse matrix direclty instead of todense can increase the speed grealty. uses less memory. Has increased the necessity of ferritte. somthing i didnt catch aibout eugene and analytical. Sam look if
+    he can derve near field and far field solution. 
+    degrading 6d to 2d takes longer than doing it in ferrite. 
+    Papers about reducing to 1d: judging very fast, Springer for the discontinious method, is that really relevant? Second paper: archive.org, seems more relevant, includes duffy method but domenico is not
+    sure if dufft is relevant in the application. 
+    Doing eveerythig analytically requires a lot of thinking. 
+    
+4. WVtTK
+5. ToDo's 
+    Maartje: Mathematical analysis  
+    Isanne: Door met Jordans code reproduceren. 
+    Sam:
+    Dion:
+    Jordan:Interface maken. 
+    Helen: 
+
+  volgende week punt
+  Discuss the analytical solution to the kernels 
+  We beginnen elke maandag met zn allen om 10, and wednesday work together
