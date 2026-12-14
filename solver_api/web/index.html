@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Finite-element solver</title>
+<style>
+:root { color-scheme: light; font-family: system-ui, sans-serif; color: #17283b; background: #f1f5f8; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { max-width: 1260px; margin: 0 auto; padding: 2rem clamp(1rem, 3vw, 2.5rem); }
+header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-bottom: 1.5rem; }
+h1 { margin: 0 0 .45rem; font-size: clamp(1.65rem, 4vw, 2.45rem); letter-spacing: -.035em; }
+h2 { margin: 0 0 1rem; font-size: 1.15rem; }
+p { line-height: 1.5; }
+header p { margin: 0; color: #475b70; }
+.workspace { display: grid; grid-template-columns: minmax(245px, 300px) minmax(0, 1fr); align-items: start; gap: 1.1rem; }
+.panel { min-width: 0; padding: clamp(1rem, 2.2vw, 1.45rem); border: 1px solid #d5e0e9; border-radius: 12px; background: white; }
+.results { display: grid; gap: 1.1rem; min-width: 0; }
+form { display: grid; gap: .9rem; }
+label { display: grid; gap: .4rem; font-size: .9rem; font-weight: 600; }
+input, select, button { min-width: 0; width: 100%; font: inherit; padding: .58rem .7rem; border: 1px solid #aebfce; border-radius: 7px; color: inherit; background: #fff; }
+button { cursor: pointer; border-color: #174e76; background: #174e76; color: white; font-weight: 650; }
+button:disabled { opacity: .65; cursor: wait; }
+:focus-visible { outline: 3px solid #5ba6e1; outline-offset: 3px; }
+#status { min-height: 1.5em; margin: 0 0 .6rem; font-variant-numeric: tabular-nums; color: #315068; }
+#legend { margin: .7rem 0 0; color: #475b70; font-size: .88rem; }
+svg { display: block; width: 100%; border: 1px solid #e1e9ef; border-radius: 8px; background: #fcfdff; }
+.formula { overflow-x: auto; margin: .8rem 0; }
+.formula math { font-size: 1.12rem; }
+pre { margin-bottom: 0; padding: .85rem; border-radius: 7px; background: #f1f5f8; line-height: 1.6; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  body { padding-top: 1rem; }
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
+<header>
+<div>
+<h1 data-zh="有限元求解实验台" data-en="Finite-element solver">Finite-element solver</h1>
+<p data-zh="选择模型、查看计算式，再与可用的解析参考比较。"
+   data-en="Choose a model, inspect its equations, and compare with an analytical reference when available.">Choose a model, inspect its equations, and compare with an analytical reference when available.</p>
+</div>
+<label><span data-zh="语言" data-en="Language">Language</span>
+  <select id="language"><option value="en">English</option><option value="zh">中文</option></select>
+</label>
+</header>
+<main class="workspace">
+<section class="panel">
+<h2 data-en="Model parameters" data-zh="模型参数">Model parameters</h2>
+<form id="problem">
+  {% csrf_token %}
+  <label><span data-zh="空间维数" data-en="Spatial dimension">Spatial dimension</span>
+    <select name="model"><option value="line">1D</option><option value="cube" data-zh="3D 标量 Poisson" data-en="3D scalar Poisson">3D scalar Poisson</option></select>
+  </label>
+  <label data-line><span data-zh="线段单元数" data-en="Line cells">Line cells</span><input name="cells" type="number" min="2" max="256" value="32" required></label>
+  <label data-cube hidden><span data-zh="每轴划分数（偶数）" data-en="Subdivisions per axis (even)">Subdivisions per axis (even)</span><input name="subdivisions" type="number" min="2" max="16" step="2" value="8" required></label>
+  <label data-line><span data-zh="场的分量" data-en="Field components">Field components</span><select name="components"><option value="1" data-zh="标量" data-en="Scalar">Scalar</option><option value="2" data-zh="两分量" data-en="Two components">Two components</option></select></label>
+  <label data-line><span data-zh="左端值（逗号分隔）" data-en="Left endpoint (comma-separated)">Left endpoint (comma-separated)</span><input name="left" value="0,0" required></label>
+  <label data-line><span data-zh="右端值（逗号分隔）" data-en="Right endpoint (comma-separated)">Right endpoint (comma-separated)</span><input name="right" value="0,0" required></label>
+  <label data-line><span data-zh="非局部项" data-en="Nonlocal term">Nonlocal term</span>
+    <select name="power"><option value="" data-zh="无（Poisson）" data-en="None (Poisson)">None (Poisson)</option><option value="0">1</option><option value="0.5">√|x−y|</option><option value="1">|x−y|</option><option value="2">|x−y|²</option><option value="-0.5">1/√|x−y|</option><option value="custom" data-zh="自定义指数" data-en="Custom power">Custom power</option></select>
+  </label>
+  <label data-line><span data-zh="自定义指数 p（|x−y|ᵖ）" data-en="Custom exponent p (|x−y|ᵖ)">Custom exponent p (|x−y|ᵖ)</span><input name="custom_power" type="number" step="any" min="-0.95" max="2" value="-0.5"></label>
+  <button data-zh="求解" data-en="Solve">Solve</button>
+</form>
+</section>
+<div class="results">
+<section class="panel" aria-labelledby="solution-title">
+<h2 id="solution-title" data-en="Solution" data-zh="求解结果">Solution</h2>
+<p id="status" role="status"></p>
+<p id="empty" data-en="Run the model to view the solution here." data-zh="点击求解，在这里查看结果。">Run the model to view the solution here.</p>
+<svg id="plot" viewBox="0 0 720 300" role="img" aria-label="Solution plot" hidden></svg>
+<p id="legend" hidden></p>
+</section>
+<section class="panel equations" id="equation-panel" hidden>
+<h2 data-zh="计算式与解析参考" data-en="Equations and analytical reference">Equations and analytical reference</h2>
+<div id="weak-form" class="formula" hidden>
+  <p data-en="Weak form used for each component on [0, 1]" data-zh="每个分量在 [0, 1] 上求解的弱形式">Weak form used for each component on [0, 1]</p>
+  <math display="block">
+    <mrow>
+      <msubsup><mo>∫</mo><mn>0</mn><mn>1</mn></msubsup>
+      <msubsup><mi>u</mi><mi>c</mi><mo>′</mo></msubsup><mo>(</mo><mi>x</mi><mo>)</mo>
+      <msup><mi>v</mi><mo>′</mo></msup><mo>(</mo><mi>x</mi><mo>)</mo><mi mathvariant="normal">d</mi><mi>x</mi>
+      <mrow id="nonlocal-term">
+        <mo>+</mo>
+        <msubsup><mo>∫</mo><mn>0</mn><mn>1</mn></msubsup>
+        <msubsup><mo>∫</mo><mn>0</mn><mn>1</mn></msubsup>
+        <msup><mrow><mo>|</mo><mi>x</mi><mo>−</mo><mi>y</mi><mo>|</mo></mrow><mn id="math-power">0</mn></msup>
+        <msup><mi>v</mi><mo>′</mo></msup><mo>(</mo><mi>x</mi><mo>)</mo>
+        <msubsup><mi>u</mi><mi>c</mi><mo>′</mo></msubsup><mo>(</mo><mi>y</mi><mo>)</mo>
+        <mi mathvariant="normal">d</mi><mi>y</mi><mspace width="0.2em"/><mi mathvariant="normal">d</mi><mi>x</mi>
+      </mrow>
+      <mo>=</mo>
+      <msubsup><mo>∫</mo><mn>0</mn><mn>1</mn></msubsup>
+      <msub><mi>f</mi><mi>c</mi></msub><mo>(</mo><mi>x</mi><mo>)</mo>
+      <mi>v</mi><mo>(</mo><mi>x</mi><mo>)</mo><mi mathvariant="normal">d</mi><mi>x</mi>
+    </mrow>
+  </math>
+  <p data-en="The test function v vanishes at both endpoints. The P1 basis functions produce the discrete system below, with the specified endpoint values imposed in the solve." data-zh="测试函数 v 在两端为零。代入 P1 基函数得到下方的离散系统，求解时施加指定的端点值。">The test function v vanishes at both endpoints. The P1 basis functions produce the discrete system below, with the specified endpoint values imposed in the solve.</p>
+  <math display="block"><mrow><mo>(</mo><mi>K</mi><mrow id="matrix-nonlocal"><mo>+</mo><msub><mi>C</mi><mi>p</mi></msub></mrow><mo>)</mo><msub><mi>U</mi><mi>c</mi></msub><mo>=</mo><msub><mi>b</mi><mi>c</mi></msub></mrow></math>
+</div>
+<pre id="equations" style="white-space:pre-wrap"></pre>
+</section>
+</div>
+</main>
+<script>
+const form = document.querySelector('#problem');
+const status = document.querySelector('#status');
+const plot = document.querySelector('#plot');
+const language = document.querySelector('#language');
+let lastResult;
+const tr = (en, zh) => language.value === 'zh' ? zh : en;
+const model = () => form.elements.model.value;
+function renderEquations(data) {
+  document.querySelector('#equation-panel').hidden = false;
+  document.querySelector('#weak-form').hidden = data.model === 'cube';
+  const nonlocal = data.model === 'line' && data.kernel_power !== null;
+  for (const id of ['nonlocal-term', 'matrix-nonlocal'])
+    document.getElementById(id).style.display = nonlocal ? '' : 'none';
+  if (nonlocal) document.querySelector('#math-power').textContent = data.kernel_power;
+  document.querySelector('#equations').textContent = describe(data);
+}
+function describe(data) {
+  if (data.model === 'cube') return tr('Unit cube, homogeneous Dirichlet boundary', '单位立方体，齐次 Dirichlet 边界')
+    + '\n−Δu = 3π² sin(πx) sin(πy) sin(πz),   u|∂Ω = 0'
+    + '\nu_exact = sin(πx) sin(πy) sin(πz)';
+  const lines = ['f_c(x) = cπ² sin(πx),  Ω = [0, 1]'];
+  for (let c = 0; c < data.left.length; ++c) {
+    lines.push('u_' + (c+1) + '(0) = ' + data.left[c] + ',  u_' + (c+1) + '(1) = ' + data.right[c]);
+    if (data.kernel_power === null || data.kernel_power === 0)
+      lines.push('u_' + (c+1) + ',exact(x) = ' + (c+1) + ' sin(πx) + (' + data.left[c] + ')(1−x) + (' + data.right[c] + ')x');
+    if (data.kernel_power === 1 || data.kernel_power === 2)
+      lines.push('c = ' + (c+1) + ', L = ' + data.left[c] + ', R = ' + data.right[c]);
+  }
+  if (data.kernel_power === null) lines.push('−u_c″(x) = f_c(x)');
+  else lines.push('K(x,y) = |x−y|^(' + data.kernel_power + ')',
+    'F(t) = |t|^(p+2) / ((p+1)(p+2)),  p = ' + data.kernel_power,
+    '∫ₐᵇ ∫ₛᵗ K(x,y) dy dx = F(b−s) − F(a−s) − F(b−t) + F(a−t)');
+  if (data.kernel_power === 1)
+    lines.push('u_exact(x) = cπ² sin(πx)/(π²−2) + (L+R)/2 + (R−L) sin(√2(x−1/2))/(2 sin(√2/2))');
+  else if (data.kernel_power === 2)
+    lines.push('Δ = R−L,  m = (6/5)[2c/π + (L+R)/2 + Δ/12 − R/6]',
+      'u_exact(x) = c sin(πx) + L(1−x) + Rx + Δ(x−x³)/3 + (m−R)x(1−x)');
+  else if (data.kernel_power !== null && data.kernel_power !== 0)
+    lines.push(tr('The cell-pair integral is analytical. No whole-domain closed form is implemented for this exponent.',
+       '单元对积分有解析式。当前没有为这个指数实现整体解的闭式参考。'));
+  return lines.join('\n');
+}
+function updateLanguage() {
+  document.documentElement.lang = language.value;
+  document.querySelectorAll('[data-en]').forEach(node => { node.textContent = node.dataset[language.value]; });
+  if (lastResult) showResult(...lastResult);
+}
+language.addEventListener('change', updateLanguage);
+function toggleModel() {
+  document.querySelectorAll('[data-line],[data-cube]').forEach(label => {
+    const active = label.hasAttribute('data-' + model());
+    label.hidden = !active;
+    label.querySelector('input,select').disabled = !active;
+  });
+  const exponent = form.elements.custom_power;
+  const custom = model() === 'line' && form.elements.power.value === 'custom';
+  exponent.closest('label').hidden = !custom;
+  exponent.disabled = !custom;
+}
+form.elements.model.addEventListener('change', toggleModel);
+form.elements.power.addEventListener('change', toggleModel);
+toggleModel();
+function showResult(data, result) {
+  renderEquations(data);
+  status.textContent = tr('Free-DOF residual: ', '自由自由度残差：') + result.residual.toExponential(3)
+    + (result.max_error === null ? '' : tr(' | Max nodal error: ', ' | 最大节点误差：') + result.max_error.toExponential(3));
+  document.querySelector('#legend').textContent = data.model === 'cube'
+    ? tr('Numerical slice z = 0.5. Darker cells indicate higher nodal values.', '数值解在 z = 0.5 的切片。颜色越深，节点值越大。')
+    : (data.left.length === 2
+        ? tr('Blue: u₁. Dashed red: u₂. The components solve independent equations on the same mesh.',
+             '蓝色是 u₁，红色虚线是 u₂。两分量在同一网格上独立求解。')
+        : tr('Blue: scalar solution u. A second curve appears in the two-component mode.',
+             '蓝色是标量解 u。选择两分量模式后才会出现第二条曲线。'));
+  if (data.model === 'line' && result.reference)
+    document.querySelector('#legend').textContent += tr(
+      ' Grey dotted curves: exact solutions of the selected model.', ' 灰色点线：所选模型的整体解析解。');
+  else if (data.model === 'line' && data.kernel_power !== null)
+    document.querySelector('#legend').textContent += tr(
+      ' Grey dotted curves: analytical Poisson solutions with the same source and endpoint values.',
+      ' 灰色点线：同源项、同端点值下的 Poisson 解析解。');
+}
+form.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const data = new FormData(form);
+  const count = Number(data.get('components'));
+  const endpoint = (key) => data.get(key).split(',').slice(0, count).map(Number);
+  const power = data.get('power') === 'custom' ? data.get('custom_power') : data.get('power');
+  const button = form.querySelector('button');
+  button.disabled = true;
+  status.textContent = tr('Solving…', '正在求解…');
+  plot.replaceChildren();
+  plot.toggleAttribute('hidden', true);
+  document.querySelector('#legend').hidden = true;
+  document.querySelector('#empty').hidden = true;
+  lastResult = undefined;
+  try {
+    const dataModel = model();
+    const payload = dataModel === 'cube' ? {subdivisions: Number(data.get('subdivisions'))}
+      : {cells: Number(data.get('cells')), left: endpoint('left'), right: endpoint('right'),
+        kernel_power: power === '' ? null : Number(power)};
+    const settings = {model: dataModel, ...payload};
+    renderEquations(settings);
+    const response = await fetch('/api/v1/' + dataModel + '/solve', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-CSRFToken': data.get('csrfmiddlewaretoken')},
+      body: JSON.stringify(payload),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    lastResult = [settings, result];
+    showResult(...lastResult);
+    plot.toggleAttribute('hidden', false);
+    document.querySelector('#legend').hidden = false;
+    if (dataModel === 'cube') {
+      const size = 270/result.slice.length;
+      const max = Math.max(...result.slice.flat());
+      result.slice.forEach((row, j) => row.forEach((value, i) => {
+        const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        rect.setAttribute('x', 225 + i*size);
+        rect.setAttribute('y', 15 + (row.length-1-j)*size);
+        rect.setAttribute('width', size);
+        rect.setAttribute('height', size);
+        rect.setAttribute('fill', 'hsl(213 62% ' + (98-65*value/(max || 1)) + '%)');
+        plot.append(rect);
+      }));
+      return;
+    }
+    const reference = result.reference ?? result.x.map(x =>
+      payload.left.map((left, c) => (c+1)*Math.sin(Math.PI*x) + (1-x)*left + x*payload.right[c]));
+    const low = Math.min(0, ...result.values.flat(), ...reference.flat());
+    const high = Math.max(0, ...result.values.flat(), ...reference.flat());
+    const span = high - low || 1;
+    const svg = (tag, attrs, value) => {
+      const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      Object.entries(attrs).forEach(([key, attr]) => el.setAttribute(key, attr));
+      if (value !== undefined) el.textContent = value;
+      plot.append(el);
+      return el;
+    };
+    const px = x => 95 + 595*x;
+    const py = y => 260 - 230*(y-low)/span;
+    svg('line', {x1: px(0), y1: 30, x2: px(0), y2: 260, stroke: '#777'});
+    svg('line', {x1: px(0), y1: 260, x2: px(1), y2: 260, stroke: '#777'});
+    for (let tick = 0; tick <= 4; ++tick) {
+      const y = low + span*tick/4;
+      svg('line', {x1: px(0), y1: py(y), x2: px(1), y2: py(y), stroke: '#ddd'});
+      svg('text', {x: 86, y: py(y)+4, 'text-anchor': 'end', 'font-size': 12}, Number(y.toPrecision(4)));
+      svg('text', {x: px(tick/4), y: 282, 'text-anchor': 'middle', 'font-size': 12}, tick/4);
+    }
+    if (reference.length) {
+      for (let c = 0; c < count; ++c) {
+        svg('polyline', {
+          points: reference.map((row, i) => [px(result.x[i]), py(row[c])].join(',')).join(' '),
+          fill: 'none', stroke: '#777', 'stroke-width': 2, 'stroke-dasharray': '2 5',
+        });
+      }
+    }
+    for (let c = 0; c < count; ++c) {
+      const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+      line.setAttribute('points', result.values.map((row, i) =>
+        [px(result.x[i]), py(row[c])].join(',')).join(' '));
+      line.setAttribute('fill', 'none');
+      line.setAttribute('stroke', ['#195da9', '#b7313b'][c]);
+      line.setAttribute('stroke-width', '2');
+      if (c === 1) line.setAttribute('stroke-dasharray', '6 4');
+      plot.append(line);
+    }
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+</script>

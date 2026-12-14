@@ -3,6 +3,22 @@
 Run all commands from the project root. Only `Project.toml` is shared by Git;
 each user resolves a local `Manifest.toml`, which is intentionally ignored.
 
+## Run the local solver GUI
+
+From the project root in WSL or Linux, with Julia and Python 3 on PATH:
+
+```bash
+python3 -m venv solver_api/.venv
+solver_api/.venv/bin/python -m pip install -r solver_api/web/requirements.txt
+solver_api/.venv/bin/python solver_api/web/manage.py runserver 127.0.0.1:8000
+```
+
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Pick English or Chinese,
+choose a model, and select **Solve**. The GUI supports 1D scalar and
+two-component problems with optional power-law kernels and 3D scalar Poisson.
+The Julia entry points and JSON API are documented in
+[solver_api/README.md](solver_api/README.md).
+
 ## Install the Julia environment
 
 ```bash
