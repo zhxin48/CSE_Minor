@@ -214,7 +214,8 @@ function assemble_backend_surface_blocks(backend::AssemblyBackend;
                                          rtol::Real=1e-4,
                                          atol::Real=1e-8,
                                          maxevals::Integer=10^7,
-                                         progress::Bool=false)
+                                         progress::Bool=false, ss_mode=:legacy,
+                                         mixed_kernel=nothing)
     ndof = backend_ndofs(backend)
     SS = zeros(ndof, ndof)
     MIXED = zeros(ndof, ndof) # -(SV + VS)
@@ -222,6 +223,11 @@ function assemble_backend_surface_blocks(backend::AssemblyBackend;
     cells = backend.cells
     inv4pi = 1 / (4π)
 
+    # Cache face data for the optimised pair integration.
+    # 优化积分路径只需预先收集一次外表面数据。
+    evaluate_ss = ss_mode === :legacy ? nothing : SSDispatch.pair_evaluator(
+        getproperty.(faces, :nodes), getproperty.(faces, :coordinates),
+        getproperty.(faces, :normal), ss_mode)
     total_ss = length(faces) * (length(faces) + 1) ÷ 2
     iteration = 0
     for a in eachindex(faces), b in a:length(faces)
@@ -229,10 +235,13 @@ function assemble_backend_surface_blocks(backend::AssemblyBackend;
         progress && _progress(iteration, total_ss, "$(backend_name(backend)) SS")
         face_a = faces[a]
         face_b = faces[b]
-        S = a == b ?
-            self_facet_matrix(face_a.coordinates; rtol=rtol, atol=atol, maxevals=maxevals) :
-            facet_facet_matrix(face_a.coordinates, face_b.coordinates;
-                               rtol=rtol, atol=atol, maxevals=maxevals)
+        S = if evaluate_ss !== nothing
+            evaluate_ss(a, b)
+        elseif a == b
+            self_facet_matrix(face_a.coordinates; rtol, atol, maxevals)
+        else
+            facet_facet_matrix(face_a.coordinates, face_b.coordinates; rtol, atol, maxevals)
+        end
         a == b && (S = (S + S') / 2)
         for m in 1:3, n in 1:3, component_a in 1:3, component_b in 1:3
             row = face_a.dofs[3(m - 1) + component_a]
@@ -251,12 +260,16 @@ function assemble_backend_surface_blocks(backend::AssemblyBackend;
     for face in faces, alpha in eachindex(cells)
         iteration += 1
         progress && _progress(iteration, total_mixed, "$(backend_name(backend)) SV/VS")
-        V = zeros(3)
-        for (p1, p2, p3, normal) in cell_facets[alpha]
-            V .+= facet_facet_sv_vector(face.coordinates, (p1, p2, p3), normal;
-                                        rtol=rtol, atol=atol, maxevals=maxevals)
+        V = if mixed_kernel === nothing
+            result = zeros(3)
+            for (p1, p2, p3, normal) in cell_facets[alpha]
+                result .+= facet_facet_sv_vector(face.coordinates, (p1, p2, p3), normal;
+                                                rtol, atol, maxevals)
+            end
+            result ./ 2
+        else
+            mixed_kernel(face.coordinates, cells[alpha].coordinates)
         end
-        V .*= 0.5
 
         cell = cells[alpha]
         gradients = cell_gradients[alpha]
@@ -280,14 +293,15 @@ function assemble_backend_demag(backend::AssemblyBackend;
                                 surface_rtol::Real=1e-4,
                                 surface_atol::Real=1e-8,
                                 maxevals::Integer=10^7,
-                                progress::Bool=false)
+                                progress::Bool=false, ss_mode=:legacy,
+                                mixed_kernel=nothing)
     VV = assemble_backend_vv(backend; precision, method,
                              rtol=vv_rtol, atol=vv_atol,
                              maxevals, progress)
     surface = assemble_backend_surface_blocks(backend;
                                               rtol=surface_rtol,
                                               atol=surface_atol,
-                                              maxevals, progress)
+                                              maxevals, progress, ss_mode, mixed_kernel)
     return (; VV, SS=surface.SS, MIXED=surface.MIXED,
              total=VV + surface.total)
 end

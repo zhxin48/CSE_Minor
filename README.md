@@ -185,3 +185,24 @@ julia --project=. src/scripts/dlahaye_followup_checks.jl
 ```
 
 Checks type inference, nested HCubature costs, boundary faces, and field-component plots.
+
+
+## Optimised surface integration
+
+The measured hybrid configuration dispatches SS by geometry, uses an eighth-order
+semi-analytical rule for SV/VS, and retains the original fast VV:
+
+    julia --project=. src/main.jl --integration=hybrid
+    julia --project=. src/main.jl --backend=legacy --integration=hybrid
+
+The default --integration=legacy uses the previous quadrature. --integration=ss
+changes SS alone. --integration=audited also checks whether selected vertex-sharing
+pairs need subdivision. The --backend option selects mesh and DOF bookkeeping.
+
+    julia --project=. src/scripts/benchmark_ss_report.jl
+    julia --project=. src/scripts/benchmark_all_integral_blocks.jl
+
+These commands run the standard-mesh comparison and the six-tetrahedron comparison,
+respectively. The [English report](docs/SS_OPTIMISATION_REPORT.pdf) and
+[Chinese report](docs/SS_OPTIMISATION_REPORT_ZH.pdf) document the derivations,
+local reproduction commands, dispatch thresholds, and measured errors.

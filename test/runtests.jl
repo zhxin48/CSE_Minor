@@ -12,6 +12,7 @@ include(joinpath(src, "mass.jl"))
 include(joinpath(src, "load.jl"))
 include(joinpath(src, "stiffness.jl"))
 include(joinpath(src, "surface_stiffness.jl"))
+include(joinpath(src, "ss_dispatch.jl"))
 include(joinpath(src, "solve.jl"))
 include(joinpath(src, "ferrite_assembly.jl"))
 include(joinpath(src, "backends.jl"))
@@ -139,4 +140,19 @@ end
     nodes = reduce(vcat, transpose.(REF_TET))
     elements = reshape([1, 2, 3, 4], 1, 4)
     @test volume_integral(_ -> 1.0, nodes, elements) ≈ 1 / 6
+end
+
+
+@testset "Optimised surface integration across backends" begin
+    nodes = reduce(vcat, transpose.(REF_TET))
+    elements = reshape([1, 2, 3, 4], 1, 4)
+    ferrite = FerriteBackend(nodes, elements)
+    direct = zeros(12, 12)
+    assemble_surface_stiffness!(direct, elements, nodes;
+        ss_mode=:dispatch, mixed_kernel=SSDispatch.mixed_order8, progress=false)
+    assembled = assemble_backend_surface_blocks(ferrite;
+        ss_mode=:dispatch, mixed_kernel=SSDispatch.mixed_order8)
+    @test all(isfinite, direct)
+    @test direct ≈ direct'
+    @test assembled.total ≈ direct rtol=1e-6
 end

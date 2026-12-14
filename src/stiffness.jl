@@ -202,7 +202,7 @@ share_node(elements, alpha, beta) = !isempty(intersect(elements[alpha, :], eleme
 
 局部贡献：Kloc[3(i-1)+a, 3(j-1)+b] = (1/4π) ∇φ_i[a] · ∇φ_j[b] · I_{αβ}
 """
-function assemble_stiffness!(A2, elements, nodes; precision=:fast, method=nothing, rtol=nothing, atol=nothing, kws...)
+function assemble_stiffness!(A2, elements, nodes; precision=:fast, method=nothing, rtol=nothing, atol=nothing, progress=true, kws...)
     m0, r0, a0 = _stiffness_preset(precision)
     method = method === nothing ? m0 : method
     rtol   = rtol   === nothing ? r0 : rtol
@@ -216,7 +216,7 @@ function assemble_stiffness!(A2, elements, nodes; precision=:fast, method=nothin
     iter = 0
     for alpha in 1:Ne, beta in alpha:Ne
         iter += 1
-        _progress(iter, total, "A^(2) 体积项 VV")
+        progress && _progress(iter, total, "A^(2) 体积项 VV")
         # 取 α、β 的 4 个顶点坐标
         inode_a = elements[alpha, :]
         inode_b = elements[beta, :]

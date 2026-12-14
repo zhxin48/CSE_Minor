@@ -184,15 +184,16 @@ end
     A2 += (1/4π) SS − (1/4π)(SV + SVᵀ)
 即补上体积散度项 VV（stiffness.jl）所缺的表面磁荷部分。
 """
-function assemble_surface_stiffness!(A2, elements, nodes; rtol=1e-4, atol=1e-8, maxevals=10^7)
+function assemble_surface_stiffness!(A2, elements, nodes; rtol=1e-4, atol=1e-8,
+                                    maxevals=10^7, ss_mode=:legacy,
+                                    surface_part=:all, progress=true, mixed_kernel=nothing)
+    ss_mode in (:legacy,:dispatch,:audited) || throw(ArgumentError("unknown SS mode: $ss_mode"))
+    surface_part in (:all,:ss,:mixed) || throw(ArgumentError("unknown surface part: $surface_part"))
     bfaces = boundary_faces(elements, nodes)
     Nf = length(bfaces)
     Ne = size(elements, 1)
     inv4pi = 1 / (4π)
 
-    # 预计算：每个四面体的 4 个 facet（含外法向）与基函数梯度
-    tet_fac = [tet_facets([nodes[elements[alpha, q], :] for q in 1:4]...) for alpha in 1:Ne]
-    tet_gr  = [basis_grads([nodes[elements[alpha, q], :] for q in 1:4]...) for alpha in 1:Ne]
     # 预计算：每个边界面的坐标 / 节点 / 法向
     face_coords = [(nodes[bfaces[a][1], :], nodes[bfaces[a][2], :], nodes[bfaces[a][3], :]) for a in 1:Nf]
     face_nodes  = [(bfaces[a][1], bfaces[a][2], bfaces[a][3]) for a in 1:Nf]
@@ -201,12 +202,19 @@ function assemble_surface_stiffness!(A2, elements, nodes; rtol=1e-4, atol=1e-8, 
     # --- SS：面-面单层位势 ---
     # S_BA = S_AB'. 只积分无序面面对，然后显式装配转置块，避免两次
     # 自适应积分产生略有不同的结果而破坏全局矩阵的理论对称性。
+    evaluate_ss = if surface_part !== :mixed && ss_mode !== :legacy
+        SSDispatch.pair_evaluator(face_nodes,face_coords,face_n,ss_mode)
+    else
+        nothing
+    end
     total_ss = Nf * (Nf + 1) ÷ 2
     iter = 0
-    for a in 1:Nf, b in a:Nf
+    for a in (surface_part === :mixed ? (1:0) : (1:Nf)), b in a:Nf
         iter += 1
-        _progress(iter, total_ss, "表面项 SS")
-        S = if a == b
+        progress && _progress(iter, total_ss, "表面项 SS")
+        S = if evaluate_ss !== nothing
+            evaluate_ss(a,b)
+        elseif a == b
             self_facet_matrix(face_coords[a]; rtol=rtol, atol=atol, maxevals=maxevals)
         else
             facet_facet_matrix(face_coords[a], face_coords[b]; rtol=rtol, atol=atol, maxevals=maxevals)
@@ -227,18 +235,29 @@ function assemble_surface_stiffness!(A2, elements, nodes; rtol=1e-4, atol=1e-8, 
         end
     end
 
+    surface_part === :ss && return A2
+
+    tet_fac = [tet_facets([nodes[elements[alpha, q], :] for q in 1:4]...) for alpha in 1:Ne]
+    tet_gr  = [basis_grads([nodes[elements[alpha, q], :] for q in 1:4]...) for alpha in 1:Ne]
+
     # --- SV + VS（= SVᵀ）：面电荷 × 体散度交叉项，负号 ---
     total_sv = Nf * Ne
     iter = 0
     for a in 1:Nf, alpha in 1:Ne
         iter += 1
-        _progress(iter, total_sv, "表面项 SV/VS")
+        progress && _progress(iter, total_sv, "表面项 SV/VS")
         # V_j = ∫_F ∫_P φ_j / R = (1/2) Σ_{f⊂P} ∫_F ∫_f φ_j (r−r')·n_f / |r−r'|
-        V = zeros(3)
-        for (p1, p2, p3, nf) in tet_fac[alpha]
-            V .+= facet_facet_sv_vector(face_coords[a], (p1, p2, p3), nf; rtol=rtol, atol=atol, maxevals=maxevals)
+        V = if mixed_kernel === nothing
+            result = zeros(3)
+            for (p1, p2, p3, nf) in tet_fac[alpha]
+                result .+= facet_facet_sv_vector(face_coords[a], (p1, p2, p3), nf;
+                                               rtol, atol, maxevals)
+            end
+            result ./ 2
+        else
+            tet = ntuple(j -> nodes[elements[alpha,j],:], 4)
+            mixed_kernel(face_coords[a],tet)
         end
-        V .*= 0.5
 
         gradsA = tet_gr[alpha]            # gradsA[aa, l] = ∂_aa φ_{node l}
         inode = elements[alpha, :]

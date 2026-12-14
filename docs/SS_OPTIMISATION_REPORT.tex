@@ -1,0 +1,395 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=2.6cm]{geometry}
+\usepackage{amsmath,amssymb,booktabs,tabularx}
+\usepackage[hidelinks]{hyperref}
+\newcommand{\dd}{\,\mathrm{d}}
+\newcommand{\R}{\mathbb{R}}
+\title{Optimising the Surface--Surface Term\\[0.3em]
+\large Closed-form derivations, quadrature selection and solver benchmarks}
+\author{}
+\date{14 December 2026}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We optimise the surface--surface term of a three-dimensional P1
+magnetisation solver. The self-face calculation is reduced to elementary
+endpoint expressions for all nine entries of the scalar triangle-pair block.
+We extend the construction to a parallelogram split and to ordinary coplanar
+edge-sharing pairs. For other geometries, the implementation chooses between
+fixed product quadrature and analytical inner integration with numerical
+outer quadrature. Local benchmarks guide this choice. A standard-mesh
+experiment then compares the legacy solver, the replacement of the
+surface--surface term alone, and a hybrid configuration that also changes the
+mixed term.
+\end{abstract}
+
+\section{Role of the surface term in the solver}
+
+The discrete system is
+\[
+ (A^{(1)}+A^{(2)})u=b,\qquad
+ A^{(2)}=\frac{1}{4\pi}(VV-SV-VS+SS).
+\]
+Here $A^{(1)}$ represents the local material term, $b$ represents the
+external field, and $V$ and $S$ indicate volume and boundary integration.
+For flat boundary triangles $F,G$ and their local barycentric basis
+functions, the scalar face-pair matrix is
+\begin{equation}
+ S_{ij}(F,G)=\iint_{F\times G}
+ \frac{\phi_i(x)\phi_j(y)}{\|x-y\|}\dd S_y\dd S_x .
+ \label{eq:ss-block}
+\end{equation}
+The $SS$ contribution multiplies $S_{ij}(F,G)$ by the outward normal
+components $(n_F)_c$ and $(n_G)_d$ and by $1/(4\pi)$.
+Different face pairs are evaluated once and scattered with their transposes.
+All timings of a local P1 block in this report refer to its nine scalar entries.
+
+The legacy code uses Duffy regularisation for a triangle interacting
+with itself and direct four-dimensional HCubature for distinct triangles.
+The self-face idea was the starting point suggested in discussion with the
+supervisor. Sections 2 and 3 give the explicit weighted derivation and the
+subsequent extensions implemented here. The analytical and hybrid
+triangle-potential framework in the supplied report by Lepelaars provides
+context for the inner-potential approach.\footnote{E.\ S.\ A.\ M.\ Lepelaars,
+\emph{Fully analytical calculation of the Galerkin Method-of-Moments
+interaction integrals for 3D magnetostatic problems with linear basis
+functions}, TNO report, September 2026, especially Sections 5.3--5.4 and 7.}
+
+\paragraph{Reproduction.}
+\begin{verbatim}
+julia --project=. src/scripts/benchmark_closed_p1_self.jl
+julia --project=. src/scripts/benchmark_closed_shared_edge.jl
+julia --project=. src/scripts/benchmark_ss_dispatch.jl
+julia --project=. src/scripts/benchmark_ss_report.jl
+\end{verbatim}
+
+\clearpage
+\section{Closed form for a self face}
+
+Let the vertices of $F$ be $x_1,x_2,x_3$, set $e=x_2-x_1$, $f=x_3-x_1$,
+and write $J=\|e\times f\|$ and $A_F=J/2$. Measure coordinates in an
+orthonormal basis of the face plane. For $z=x-y$, the planar change of
+variables $(x,y)\mapsto(z,x)$ has unit Jacobian. Thus
+\[
+ S_{ij}(F,F)=\int_{F-F}\frac{W_{ij}(z)}{\|z\|}\dd z,\quad
+ W_{ij}(z)=\int_{F\cap(F+z)}
+              \phi_i(x)\phi_j(x-z)\dd x .
+\]
+The difference domain is the hexagon with cyclic vertices
+$e,f,f-e,-e,-f,e-f$. On a sector with consecutive vertices $a,b$,
+write $z=rq(t)$, where $q(t)=(1-t)a+tb$ and $r,t\in[0,1]$. Its
+area Jacobian is $r|\det(a,b)|$.
+
+Let $\delta(t)$ be the barycentric difference associated with $q(t)$.
+For example, the differences associated with $e,f,f-e$ are
+$(-1,1,0)$, $(-1,0,1)$ and $(0,-1,1)$. Within one sector,
+$P=\max(\delta,0)$ and $N=\max(-\delta,0)$ are affine in $t$, and each
+has component sum one. At fixed $r,t$, the points in the overlap can be
+written in barycentric coordinates as
+\[
+ \lambda(x)=rP+(1-r)\zeta,\qquad
+ \lambda(x-z)=rN+(1-r)\zeta,
+\]
+where $\zeta$ runs over the reference triangle. This follows by requiring both
+barycentric vectors to be nonnegative and their difference to be
+$r(P-N)$. The overlap has area $A_F(1-r)^2$.
+Uniform barycentric averages satisfy
+$\mathbb E[\zeta_i]=1/3$ and
+$\mathbb E[\zeta_i\zeta_j]=(1+\delta_{ij})/12$, with $\delta_{ij}$ the
+Kronecker delta. Inserting the product of the two weights gives
+\[
+ W_{ij}(rq)=A_F(1-r)^2\left[
+ r^2P_iN_j+\frac{r(1-r)}{3}(P_i+N_j)
+     +\frac{(1-r)^2}{12}(1+\delta_{ij})\right].
+\]
+The radial Jacobian cancels the $1/r$ factor of the kernel.
+The three remaining radial integrals are $1/30$, $1/20$ and $1/5$:
+\begin{equation}
+ S_{ij}(F,F)=A_F\sum_{\rm sectors}|\det(a,b)|
+ \int_0^1\frac{P_iN_j/30+(P_i+N_j)/60+(1+\delta_{ij})/60}
+                 {\|a+t(b-a)\|}\dd t .
+ \label{eq:self}
+\end{equation}
+The numerator is at most quadratic in $t$. Write $L=\|b-a\|$,
+$\tau=(b-a)/L$, $s_0=a\cdot\tau$, $s=s_0+Lt$ and
+$h=\|a-s_0\tau\|$. For each angular moment,
+\[
+ \int_0^1 \frac{t^k\dd t}{\|a+t(b-a)\|}
+ = L^{-k-1}\int_{s_0}^{s_0+L}\frac{(s-s_0)^k\dd s}{\sqrt{s^2+h^2}} .
+\]
+Expand $(s-s_0)^k$. Primitives for $1$ and $s$ in the numerator are
+$J_0(s)=\operatorname{asinh}(s/h)$ and $J_1(s)=\sqrt{s^2+h^2}$.
+For $k\ge2$,
+\[
+ J_k(s)=\frac{s^{k-1}\sqrt{s^2+h^2}-(k-1)h^2J_{k-2}(s)}{k}.
+\]
+The recurrence follows by differentiating $s^{k-1}\sqrt{s^2+h^2}$.
+In a nondegenerate self sector $h>0$. Thus \eqref{eq:self} only requires
+endpoint evaluations, including for all P1 weights.
+
+\clearpage
+\section{Extension to distinct coplanar triangles}
+
+\subsection{Reusable reference coefficients for a parallelogram}
+
+Let $F$ have ordered vertices $(a,b,c)$ and let
+$G$ have $(b+c-a,c,b)$. The two triangles are halves of a parallelogram.
+In affine coordinates $F$ is the reference simplex
+$T=\{x_1,x_2\ge0,\ x_1+x_2\le1\}$ and $G=\mathbf 1-T$.
+Writing the second point as $y=\mathbf 1-w$ and setting $s=x+w$ gives,
+for a fixed $s$,
+\[
+ 0\le x_i\le s_i,\qquad s_1+s_2-1\le x_1+x_2\le 1 .
+\]
+Clipping this rectangle by the two parallel lines yields the overlap area.
+To integrate its P1 product, subtract the two lower half-plane integrals
+and apply inclusion--exclusion at the four rectangle corners. A shifted
+simplex of height $u$ contributes moments such as
+$\int 1=u^2/2$, $\int x_1=u^3/6$, $\int x_1^2=u^4/12$ and
+$\int x_1x_2=u^4/24$ in its shifted coordinates.
+The active terms change along $s_1=1$, $s_2=1$ and $s_1+s_2=1$.
+These lines divide the sum domain into four triangles. Each has a
+polynomial density of degree at most four.
+
+Let $L$ be the physical edge map of the reference simplex and
+$z=s-\mathbf 1$. For a homogeneous term $p_k(z)$ of degree $k$,
+\[
+ \nabla_z\cdot\left(z\frac{p_k(z)}{\|Lz\|}\right)
+     =(k+1)\frac{p_k(z)}{\|Lz\|}.
+\]
+The boundary integral therefore uses the normal flux and the weight
+$1/(k+1)$. A small circle around $z=0$, if required, gives a vanishing
+contribution because its perimeter is proportional to its radius.
+On a straight boundary edge the numerator is a polynomial of degree at
+most four. Use the same moments $J_k$ from Section 2 with physical
+edge endpoints. The physical area factors give an overall factor
+$\| (b-a)\times(c-a)\|^2$. The reference partition and polynomial
+coefficients are precomputed once. Only the edge metric and endpoint
+moments are evaluated for each matching pair.
+
+\subsection{General coplanar edge-sharing pairs}
+
+For general coplanar pairs, the same difference-domain integral uses
+$F\cap(G+z)$. Lines corresponding to a vertex of one triangle crossing an
+edge of the other divide the difference domain into cells. On any such
+cell, each overlap vertex is obtained by intersecting the same two
+active lines. Its position is affine in $z$. A signed triangular fan
+integrates the product of the two P1 basis functions over the overlap.
+Its signed area and the basis product are each quadratic in $z$,
+giving a polynomial of degree at most four. The Euler step and boundary
+moments then apply as above.
+
+This extension requires runtime partitioning. Reusing the candidate line
+intersections and avoiding temporary matrices brought ordinary examples to
+roughly 0.66--0.71 ms per pair. Fully expanding both polynomial directions
+was also tested and took longer in the prototype. Very short edges can give
+cancellation in endpoint subtraction. A midpoint series integrates the
+monomial terms directly and avoids this subtraction for selected short
+edges. Very thin pairs still require guards. One stress case with height
+about $7.1\times10^{-6}$ failed the interchange test by about 0.5\%,
+even after the short-edge protection.
+
+\clearpage
+\section{Integration framework and switching criteria}
+
+For remaining pairs the semi-analytical path fixes an outer point $x$
+and uses the three inner P1 potentials
+$\int_G\phi_j(y)/\|x-y\|\dd S_y$. Each is obtained from the constant
+potential and a tangential first moment. The outer rule is a Ferrite
+triangle rule. Direct far-field quadrature instead takes the product
+of two triangle rules. Rule order specifies polynomial exactness, while
+the number of points and the measured kernel error are separate quantities.
+
+Let $c_F,c_G$ denote the face centroids and $r_F,r_G$ their largest
+vertex distances from the centroid. Define
+\[
+ \rho=\frac{\max(0,\|c_F-c_G\|-r_F-r_G)}{\max(r_F,r_G)},\qquad
+ q_F=\frac{2A_F}{\ell_{\max,F}^2}.
+\]
+The sphere gap is a lower bound. It can be zero for separated triangles.
+Test the following in order:
+
+\begin{enumerate}
+ \item Use the closed self block for identical faces.
+ \item For coplanar shared-edge faces use the cached parallelogram formula
+       if the opposite vertices satisfy the parallelogram relation.
+       Otherwise use the general coplanar path when both $q\ge0.15$.
+ \item Use fifth-order Ferrite product quadrature for $\rho\ge3$.
+ \item Use an eighth-order Ferrite outer rule for $0.3\le\rho<3$ and
+       a fifteenth-order outer rule for $\rho<0.3$.
+       In the last group, use an adaptive outer rule if either $q<0.15$.
+\end{enumerate}
+
+The optional audited mode checks only common-vertex pairs assigned order
+15. It compares orders 8 and 15 and splits the outer triangle into four
+if the larger of the two normalised order differences exceeds 128.5066.
+The normalisers are $10^{-6}$ for the relative Frobenius difference and
+$2\times10^{-6}$ for the largest relative entry difference. This empirical
+threshold caught 17 of 17 flagged failures on an independent sheared
+mesh, with 201 false positives. It is an optional local check.
+
+\section{Small-scale numerical checks}
+
+All rows compare full scalar P1 blocks. The reference is a tighter
+Duffy or adaptive semi-analytical calculation appropriate to each test.
+The complete 15-pair calibration included narrow gaps, contact, skew
+and differing triangle sizes. Its maximum errors under the selected
+policy were $5.08\times10^{-7}$ in Frobenius norm and
+$9.79\times10^{-7}$ in the worst entry.
+
+\begin{center}
+\small
+\begin{tabular}{@{}llrr@{}}
+\toprule
+Geometry & Selected method & Time (ms) & Relative block difference \\
+\midrule
+Right triangular self face & Closed form & 0.00322 & $1.85\times10^{-8}$ \\
+Shared edge of square split & Cached closed form & 0.00548 & $3.03\times10^{-7}$ \\
+Skew transitional pair, $\rho=0.335$ & Semi-analytical order 8 & 0.054 & $3.71\times10^{-8}$ \\
+Unequal far pair, $\rho=3.64$ & Product order 5 & 0.019 & $4.55\times10^{-7}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+\noindent
+The fifth-order product on the skew transitional pair gave a difference
+of $2.16\times10^{-5}$, above the $10^{-6}$ target. A parallel pair at
+$\rho\simeq2.02$ nearly reached the target even with order 5. These
+observations motivated the conservative boundary $\rho=3$. The
+lower boundary and the shape cutoff are calibration values.
+
+The solver's SS-only entry point was also checked on one tetrahedron.
+The dispatched matrix took 3.51 ms to assemble, compared with 2.50 s
+for the legacy path at a budget of $10^5$ evaluations per cubature call.
+The relative matrix difference was $6.23\times10^{-5}$. This capped
+legacy run is a code-path comparison; the local high-accuracy checks
+above give a separate precision assessment.
+
+\clearpage
+\subsection{Speedups in controlled small cases}
+
+The following comparisons explain the large speedups seen during
+development. Each local method evaluates all nine P1 entries. The
+semi-analytical comparator uses a fifteenth-order outer triangle rule.
+
+\begin{center}
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Geometry & Closed ($\mu$s) & Semi-analyt. ($\mu$s) & Speedup
+ & Rel. block diff. \\
+\midrule
+Right triangular self face & 3.22 & 422 & $131\times$ & $1.85\times10^{-8}$ \\
+Shared edge of square split & 5.48 & 479 & $87\times$ & $3.03\times10^{-7}$ \\
+Shared edge of tilted parallelogram & 5.58 & 530 & $95\times$ & $3.99\times10^{-8}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The differences are relative to the tighter numerical reference for
+each geometry. The closed self calculation uses the sector formula
+in \eqref{eq:self}. The two shared-edge runs reuse the reference
+coefficients for the parallelogram split. The ratios describe complete
+local blocks at the observed accuracy of each method. The standard
+mesh contains only a limited number of pairs with this exact symmetry.
+
+A separate full solve on a $1\times1\times0.1$ plate with six
+tetrahedra and 24 DOFs serves as a small end-to-end check.
+
+\begin{center}
+\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Configuration & Time (s) & Speedup & Rel. solution diff. \\
+\midrule
+Legacy quadrature & 29.195 & $1.00\times$ & reference \\
+Dispatched $SS$ only & 18.404 & $1.59\times$ & $1.05\times10^{-3}$ \\
+Dispatched $SS$; order-15 semi-analytical $VV$, $SV/VS$
+ & 0.636 & $45.9\times$ & $1.06\times10^{-3}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The legacy $VV$ in this small experiment used Euler reduction for every
+pair, followed by adaptive HCubature, with relative tolerance $10^{-4}$
+for the legacy volume and mixed kernels. Timings were taken once per
+configuration after warm-up. The $45.9\times$ result applies to this
+small test and this comparator. The standard-mesh experiment retains
+the faster legacy $VV$ dispatch and uses a different mixed-term order.
+
+\begin{verbatim}
+julia --project=. src/scripts/benchmark_all_integral_blocks.jl
+\end{verbatim}
+
+\clearpage
+\section{Full standard-mesh benchmark}
+
+The standard mesh has 108 nodes, 262 tetrahedra, 212 exterior faces and
+324 DOFs. It contains 22,578 unordered $SS$ pairs. A prior full assembly
+of this mesh counted 212 self pairs, 16 parallelogram pairs, 258 general
+coplanar edge pairs, 2,284 order-15 pairs, 7,480 order-8 pairs and
+12,328 order-5 product pairs. Its dispatched $SS$ differed from an
+all-adaptive semi-analytical $SS$ matrix by $7.89\times10^{-8}$.
+
+The solver comparison below uses $\chi=100$ and a unit field in the
+$x$ direction. The old fast $VV$ block is shared across all three rows.
+For self-cell pairs it uses Euler reduction, and for distinct pairs it uses
+direct HCubature. The legacy row uses the original surface integrations
+at relative tolerance $10^{-3}$. The SS-only row changes only the
+surface--surface block. The experiment also replaces $SV/VS$ with the
+eighth-order semi-analytical version.
+
+\paragraph{Why eighth order for the mixed term.}
+After one Euler reduction, fixing $x\in F$ gives
+$n_G\cdot(y-x)=n_G\cdot(p_G-x)$ on the inner planar triangle $G$.
+Only the constant triangle potential is needed. The outer integral
+retains the P1 weight and the original $1/2$ prefactor.
+Eight provides a practical intermediate setting. In a double-tetrahedron
+test the complete mixed-block relative difference was about
+$1.22\times10^{-4}$ at order 5, $6.77\times10^{-5}$ at order 8 and
+$2.30\times10^{-8}$ at order 15. On the standard mesh, assigning
+order 15 broadly in the previous mixed-order run increased the
+mixed-stage time relative to uniform order 8. This motivates order 8
+as a tested compromise. It does not impose a universal local error guarantee.
+
+All times are stage measurements in seconds from a single WSL Julia
+session after small-mesh warm-up. Timings for reused blocks are included
+in each row to show the cost of the corresponding configuration. The
+reported total sums integration, local assembly, matrix combination and
+direct solve. Mesh reading and output are excluded.
+
+\begin{center}
+\small
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Configuration & $SS$ & $SV/VS$ & $VV$ & Total & $\Delta A^{(2)}$ & $\Delta u$ \\
+\midrule
+Legacy & 35.300 & 41.391 & 25.205 & 101.914 & reference & reference \\
+SS only & 5.143 & 41.391 & 25.205 & 71.757 & $1.33{\times}10^{-4}$ & $1.35{\times}10^{-4}$ \\
+Hybrid & 5.143 & 13.059 & 25.205 & 43.409 & $4.78{\times}10^{-4}$ & $4.31{\times}10^{-4}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+\noindent
+Differences are relative to the legacy matrices and solution in this
+run. The legacy numerical solution serves as a path comparison. The
+relative linear residual was about $10^{-15}$ in all rows.
+The SS block changed by $3.48\times10^{-5}$ relative to legacy and the
+mixed block by $6.00\times10^{-5}$. Comparing sums of signed blocks can
+amplify their relative difference. In this test, the experiment reduced
+total time by a factor of $2.35$ with a $0.0431\%$ relative solution difference.
+One timing on one mesh establishes the measured trade-off for this test.
+
+\section{Conclusion}
+
+The largest verified SS gains come from closed self interactions and from
+dispatch across the whole mesh. Runtime partitioning permits a wider
+closed-form branch, although short edges and nearly degenerate faces
+still need protection. In the complete system, the SS-only row isolates
+the benefit of surface optimisation. The mixed-term replacement can
+then be evaluated independently. Retaining the old $VV$ is supported
+by the previous standard-mesh comparison, where uniform eighth-order
+semi-analytical $VV$ took 40.29 s against 22.81 s for the old fast
+partition. Future changes to $VV$ should be calibrated separately.
+
+\end{document}
